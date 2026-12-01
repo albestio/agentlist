@@ -15,24 +15,46 @@ const app = await readFile(new URL("../public/app.js", import.meta.url), "utf8")
 // be a platform global named here. A new helper needs no maintenance; a typo or
 // a deleted function fails without anyone updating a list.
 //
-// Scope: direct calls only. A helper passed by reference, as in
-// window.addEventListener("ping", ghostHelper), or handed to a callback and
-// looked up later, is invisible to this check; so is a helper invoked through
-// an object it was stored on. Renaming those stays a job for the editor and for
-// a human reading the handler, not for this test.
+// Scope, in both directions:
+//
+// Covered. Every name app.js calls with a `(` — `name(`, `name (` and
+// `name?.(` — must be declared at module scope, imported, or a platform global;
+// and every bare name app.js mentions must be bound somewhere, imported, a
+// platform global or a language word. The second half is what catches a helper
+// passed by reference, as in `addEventListener("click", clearFilters)`, where
+// a rename leaves a ReferenceError the call check can never see.
+//
+// Not covered. A name reached through a container is invisible: a helper stored
+// on an object and invoked later (`handlers[name]()`, `tree.cache.get(name)`), a
+// name looked up from a string built at runtime, and a dynamic `import()`. A
+// binding in the wrong scope also passes, because this check is textual: a
+// local that shadows a module helper, or a helper declared inside another
+// function and referenced from there, resolves. Those stay a job for the editor
+// and for a human reading the handler, not for this test.
 const PLATFORM = new Set([
+  "Array",
   "Error",
   "Map",
+  "Math",
+  "Object",
   "Set",
   "String",
   "URLSearchParams",
+  "document",
   "encodeURIComponent",
   "fetch",
+  "globalThis",
+  "history",
+  "location",
+  "undefined",
+  "window",
 ]);
 
-// `name (` now counts as a call, so the words that introduce a parenthesised
+// `name (` counts as a call, so the words that introduce a parenthesised
 // expression have to be taken back out: without this, `if (` declares a helper
-// called `if`. These are the keywords app.js can put before a `(`.
+// called `if`. Reading every bare name instead of only calls adds the rest: the
+// declaration words and the literals are not names to resolve either. Reserved
+// words only, so a helper called `get` or `set` is still checked.
 const KEYWORDS = new Set([
   "if",
   "for",
@@ -61,6 +83,17 @@ const KEYWORDS = new Set([
   "super",
   "import",
   "export",
+  "const",
+  "let",
+  "var",
+  "this",
+  "true",
+  "false",
+  "null",
+  "break",
+  "continue",
+  "default",
+  "extends",
 ]);
 
 // A definition must reach module scope. A nested `function` is not a helper the
@@ -224,6 +257,74 @@ function unresolved(source) {
   return [...bareCalls(source)].filter((name) => !known.has(name) && !KEYWORDS.has(name)).sort();
 }
 
+// A reference resolves through any binding, at any indentation: a function, a
+// class, a variable declaration with a destructuring pattern, a parameter, a
+// catch binding or a loop binding. This is deliberately wider than defined(),
+// which only accepts module scope: a local is a fine answer to "does this name
+// exist", and is no answer at all to "can the module call this helper".
+function bound(source) {
+  const names = new Set();
+  const addPattern = (pattern) => {
+    for (const [, name] of pattern.matchAll(/([A-Za-z_$][\w$]*)/g)) names.add(name);
+  };
+  for (const [, name, params] of source.matchAll(/\bfunction\s*\*?\s*([\w$]*)\s*\(([^()]*)\)/g)) {
+    names.add(name);
+    addPattern(params);
+  }
+  for (const [, name] of source.matchAll(/\bclass\s+([\w$]+)/g)) names.add(name);
+  // Only name-ish characters, so a declaration without an `=` cannot reach the
+  // `=` of a later statement and call its code a binding pattern.
+  for (const [, pattern] of source.matchAll(/\b(?:const|let|var)\s+([\w$ \t{},[\]]*?)\s*=/g)) addPattern(pattern);
+  for (const [, head] of source.matchAll(/\bfor\s*\(\s*(?:(?:const|let|var)\s+)?([^;)]*?)\s+(?:of|in)\b/g)) addPattern(head);
+  for (const [, params] of source.matchAll(/\(([^()]*)\)\s*=>/g)) addPattern(params);
+  for (const [, name] of source.matchAll(/([A-Za-z_$][\w$]*)\s*=>/g)) names.add(name);
+  for (const [, name] of source.matchAll(/\bcatch\s*\(\s*([\w$]+)/g)) names.add(name);
+  return names;
+}
+
+// An `import` clause is a declaration, not a use: blank it out before reading
+// references, so `from` is not mistaken for a name and the imported names reach
+// the known set through imported() only.
+function withoutImports(code) {
+  return code.replace(/^import\b[^;]*;/gm, (statement) => statement.replace(/[^\n]/g, " "));
+}
+
+// Every bare name in the source, minus the positions that are not references:
+// property access (`state.q`, `state?.q`), object keys (`{ key: value }`) and
+// label declarations (`outer:`), which break/continue reach through the known
+// set instead. A spread (`...rest`) is a reference, so a dot preceded by another
+// dot is not property access.
+function unbound(source) {
+  const code = withoutImports(stripCommentsAndLiterals(source));
+  const known = new Set([...bound(source), ...imported(source), ...PLATFORM]);
+  const labels = new Set();
+  const missing = new Set();
+  const adjacent = (from, step) => {
+    let i = from;
+    while (i >= 0 && i < code.length && /\s/.test(code[i])) i += step;
+    return i >= 0 && i < code.length ? i : -1;
+  };
+  for (const match of code.matchAll(/(?:^|[^A-Za-z0-9_$])([A-Za-z_$][\w$]*)/g)) {
+    const name = match[1];
+    const start = match.index + match[0].length - name.length;
+    const before = adjacent(start - 1, -1);
+    const after = adjacent(start + name.length, 1);
+    const previous = before < 0 ? "" : code[before];
+    const next = after < 0 ? "" : code[after];
+    if (previous === "." && code[before - 1] !== ".") continue;
+    if (next === ":") {
+      if (previous === "{" || previous === ",") continue;
+      if (previous === ";" || previous === "}" || previous === "") {
+        labels.add(name);
+        continue;
+      }
+    }
+    if (known.has(name) || labels.has(name) || KEYWORDS.has(name)) continue;
+    missing.add(name);
+  }
+  return [...missing].sort();
+}
+
 test("every helper app.js calls by name exists at module scope or is imported", () => {
   const missing = unresolved(app);
   assert.deepEqual(
@@ -277,6 +378,42 @@ test("keywords in front of a parenthesis are not read as names", () => {
 test("the wider call pattern invents no name in the real file", () => {
   // A wider pattern can only be trusted if the file it runs on stays clean.
   assert.deepEqual(unresolved(app), [], "the real file reports no name the check cannot resolve");
+});
+
+test("a helper passed by reference must be declared, not only called", () => {
+  // The hole this closes: `addEventListener("click", clearFilters)` never puts
+  // clearFilters before a `(`, so the call check cannot see it. A helper renamed
+  // away while only referenced this way stays a silent failure.
+  const ghost = 'const el = (id) => id;\nel("go").addEventListener("click", ghostHelper);\n';
+  assert.deepEqual(unbound(ghost), ["ghostHelper"]);
+  assert.deepEqual(unbound(ghost + "function ghostHelper() {}\n"), []);
+});
+
+test("the reference check sees a handler whose definition was renamed away", () => {
+  const renamed = app.replace(/^function clearFilters\(\) \{/m, "function clearFiltersRenamed() {");
+  assert.deepEqual(unbound(renamed), ["clearFilters"]);
+  assert.deepEqual(unbound(app), [], "the real file is clean, so the check above means something");
+});
+
+test("a local, a parameter and a catch binding resolve a reference", () => {
+  const source = [
+    "function touch(value) {",
+    "  const label = value + 1;",
+    "  try { return label; } catch (error) { return error; }",
+    "}",
+    "for (const item of [1]) touch(item);",
+    "",
+  ].join("\n");
+  assert.deepEqual(unbound(source), []);
+});
+
+test("object keys, labels and property access are not references", () => {
+  const source = [
+    'const state = { count: 0, other: 1 };',
+    'state.count = state["other"];',
+    "outer: for (;;) break outer;",
+  ].join("\n");
+  assert.deepEqual(unbound(source), []);
 });
 
 test("the ecosystem selector reloads the active view instead of only updating state", () => {
