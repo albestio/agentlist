@@ -75,6 +75,7 @@ This page exposes the contents of your home directory to a browser, so it answer
 - Nothing is written to disk. Every endpoint is a read.
 - The server binds to `127.0.0.1` and rejects a request whose `Host` header is not a loopback name, which closes the DNS-rebinding path to `/api/*`. Setting `HOST` to any other address disables that check and prints a warning; do it only on a network you trust.
 - `/api/doc` serves only a path that the current scan already discovered, and refuses anything above 1 MB. A request for an unknown path returns 404, including `/etc/hostname`.
+- `/api/tree` is the one endpoint that browses beyond the scanned roots, because switching projects means looking at neighbouring folders. It returns directory names only, never file names or contents, one level per request, and it inherits the loopback `Host` check.
 - Scans stay bounded: files above 1 MB are read from a bounded head, and previews stop at 30 lines or 1200 characters.
 - Responses carry `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and a `Content-Security-Policy` restricted to same-origin assets, so a project folder in the URL is not leaked to third parties through the `Referer` header.
 - File content is escaped before rendering, and Markdown links are limited to `http`, `https`, `mailto`, fragments and same-origin paths.
@@ -86,6 +87,7 @@ Report a vulnerability through the [security advisory form](https://github.com/a
 ## Interface
 
 - **Agents** lists every discovered definition with its scope, ecosystem, model and tools. Click a row to read its source path, frontmatter, tool list and instructions.
+- **Files** opens a panel with the folders next to the loaded project: it starts at the parent folder, marks the current one, and loads a project with a click on its name. The chevron expands one level at a time. The panel is closed on a first visit and remembers its state in `localStorage`; it belongs to the Agents tab.
 - **Docs** lists skills (`*/SKILL.md` and flat `.md`) and instruction files. Preview opens a side panel that locks the page behind it, so only the panel scrolls; **Read complete doc** fetches the whole file on demand.
 - Search covers name, description, model and tools on the Agents tab, and name, description and path on the Docs tab. The query is shared between tabs.
 - Filters, the selected agent, the open document, the tab and the project folder live in the URL, so back and forward move through the same views and a link restores them.
@@ -101,6 +103,7 @@ All endpoints take `cwd`, which must be an existing directory; an invalid one re
 | `GET /api/agents/<name>` | Full detail for the effective agent, 404 when unknown |
 | `GET /api/docs` | Skills and instruction files with bytes, lines and a bounded preview |
 | `GET /api/doc?path=` | Full text of one scanned document: 400 without a path, 404 when not scanned, 413 above 1 MB |
+| `GET /api/tree?dir=` | One level of directories under `dir`, with `parent` for going up: 400 when it is not an existing directory, 403 when it cannot be read, capped at 500 entries with `truncated` |
 
 A missing directory is reported as a source issue, not as an error, so a project without `.pi/skills` renders normally.
 

@@ -52,6 +52,24 @@
     </section>
 
     <div class="layout" id="view-agents" role="tabpanel" aria-labelledby="tab-agents">
+      <section class="tree-column" aria-labelledby="tree-heading">
+        <div class="tree-bar">
+          <h2 class="tree-title" id="tree-heading">Files</h2>
+          <button type="button" id="tree-toggle" class="icon-button tree-toggle" aria-expanded="false" aria-controls="tree-panel" aria-label="File tree">
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.2h12M2 8h12M2 12.8h12"/><path d="M2 3.2v9.6"/></svg>
+          </button>
+        </div>
+        <div class="tree-panel" id="tree-panel" hidden>
+          <div class="tree-head">
+            <button type="button" id="tree-up" class="ghost tree-up" aria-label="Parent folder" disabled>↑</button>
+            <p class="tree-path" id="tree-path"></p>
+          </div>
+          <div class="tree-scroll" id="tree-scroll">
+            <div class="tree-body" id="tree-body"></div>
+          </div>
+          <p class="tree-note" id="tree-note" hidden></p>
+        </div>
+      </section>
       <section class="panel list-panel" aria-labelledby="list-heading">
         <div class="toolbar">
           <label for="search">Search agents (name, description, model, tools)</label>

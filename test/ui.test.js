@@ -56,7 +56,8 @@ test("the tab list keeps two real tabs with roving tabindex", () => {
   assert.equal(countMatches(nav, /role="tab"/g), 2, "exactly two tabs");
   assert.match(nav, /role="tab"[^>]*tabindex="0"/);
   assert.match(nav, /role="tab"[^>]*tabindex="-1"/);
-  assert.equal(html.includes("aria-controls"), false, "aria-controls is dropped");
+  assert.equal(countMatches(nav, /aria-controls/g), 0, "the tab list dropped aria-controls; the files toggle owns the page's only one");
+  assert.equal(countMatches(html, /aria-controls=/g), 1, "only the files toggle controls a panel");
   assert.equal(countMatches(html, /role="tabpanel"/g), 2);
   assert.equal(countMatches(html, /hidden="until-found"/g), 1, "the inactive panel stays findable");
   assert.match(app, /beforematch/);
@@ -114,4 +115,50 @@ test("reduced motion is scoped and until-found stays findable", () => {
   assert.match(css, /\[hidden="until-found"\]\s*\{\s*content-visibility:\s*hidden/);
   assert.match(css, /100dvh/);
   assert.equal(/\b100vh\b/.test(css), false);
+});
+
+test("the files toggle is a real button that controls a hidden panel", () => {
+  const toggle = html.match(/<button[^>]*id="tree-toggle"[^>]*>/)?.[0] || "";
+  assert.ok(toggle, "the files toggle is a button, not a div");
+  assert.match(toggle, /type="button"/);
+  assert.match(toggle, /aria-expanded="false"/, "a first visit starts closed");
+  assert.match(toggle, /aria-controls="tree-panel"/);
+  assert.match(html, /id="tree-panel"[^>]*\bhidden\b/, "a closed panel is hidden, not merely off-screen");
+  assert.equal(html.includes("display: none"), false, "hiding is the hidden attribute's job");
+  assert.match(app, /setAttribute\("aria-expanded"/);
+  assert.match(app, /treePanel\.hidden/);
+});
+
+test("the files panel state is remembered under agentList.tree", () => {
+  assert.match(app, /agentList\.tree/);
+  assert.match(app, /getItem\(TREE_STORAGE_KEY\) === "open"/, "only the exact value open counts as open");
+  assert.match(app, /setItem\(TREE_STORAGE_KEY, open \? "open" : "closed"\)/);
+  // Missing or unreadable storage falls back to closed instead of breaking the page.
+  assert.match(app, /try \{\s*return storage\?\.getItem\(TREE_STORAGE_KEY\) === "open";\s*\} catch \{\s*return false;\s*\}/);
+});
+
+test("a chevron names its folder, the folder name loads the project, current is marked", () => {
+  assert.match(app, /setAttribute\("aria-label", "Expand " \+ entry\.name\)/);
+  assert.match(app, /setAttribute\("aria-label", "Collapse " \+ entry\.name\)/);
+  assert.match(app, /setAttribute\("aria-current", "true"\)/);
+  // Two affordances per row: the chevron only expands, the name button loads.
+  assert.match(app, /chevron\.addEventListener\("click"/);
+  assert.match(app, /name\.addEventListener\("click"/);
+  // Structural elements keep their native semantics: no tree widget roles.
+  assert.doesNotMatch(html, /class="tree-[^"]*"[^>]*\brole=/);
+  assert.doesNotMatch(app, /role=/);
+  assert.match(html, /<div class="tree-body" id="tree-body"><\/div>/);
+});
+
+test("the files panel is a third column that still collapses on narrow screens", () => {
+  assert.match(css, /grid-template-columns:\s*minmax\(190px,\s*[\d.]+fr\)\s*minmax\(0,\s*1\.35fr\)\s*minmax\(320px,\s*1fr\)/);
+  // A closed panel gives its column back instead of leaving a gutter.
+  assert.match(css, /\.layout:has\(\.tree-panel:not\(\[hidden\]\)\)\s*\{\s*grid-template-columns:/);
+  assert.match(css, /\.layout > \.tree-column\s*\{\s*grid-column:\s*1 \/ -1/);
+  // The component itself reacts to its own width, not only to the viewport.
+  assert.match(css, /container-type:\s*inline-size/);
+  assert.match(css, /@container tree \(max-width:/);
+  const narrow = css.slice(css.indexOf("@media (max-width: 900px)"), css.indexOf(".tabs {"));
+  assert.match(narrow, /grid-template-columns:\s*1fr/, "the layout still collapses to one column");
+  assert.match(narrow, /\.tree-column/, "the sticky panel is released on narrow screens");
 });

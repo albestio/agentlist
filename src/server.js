@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverAgents, resolveAgentHome, resolveClaudeHome, ECOSYSTEMS } from "./discover.js";
 import { discoverDocs, readFullDoc, resolveAgentsHome, MAX_FULL_DOC_BYTES } from "./docs.js";
+import { listDirectories } from "./tree.js";
 
 const publicDir = fileURLToPath(new URL("../public/", import.meta.url));
 const assets = new Map([
@@ -83,6 +84,22 @@ export function createServer({
         return send(res, 403, { error: "Host not allowed: agentList answers on loopback hosts only" });
       }
       const url = new URL(req.url, "http://localhost");
+
+      // The tree browser is about the folders around a project, so it does not
+      // depend on the scanned cwd or on the ecosystem: `dir` is the whole input.
+      if (url.pathname === "/api/tree") {
+        const result = await listDirectories(url.searchParams.get("dir"));
+        if (result.status === "invalid") return send(res, 400, { error: "Invalid dir: it must be an existing directory" });
+        if (result.status === "unreadable") {
+          // The reason (path, errno) stays in the server log: it is not the client's business.
+          console.error("agentList: listing a directory failed:", result.message);
+          return send(res, 403, { error: "Directory is not readable" });
+        }
+        return send(res, 200, {
+          dir: result.dir, parent: result.parent, entries: result.entries, truncated: result.truncated,
+        });
+      }
+
       const targetCwd = await validCwd(url.searchParams.get("cwd"), cwd);
       if (targetCwd === null) return send(res, 400, { error: "Invalid cwd: it must be an existing directory" });
 

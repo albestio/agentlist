@@ -89,6 +89,54 @@ button.ghost:hover { background: var(--bgColor-muted); color: var(--fgColor-defa
 .issue-list { margin: 0.4rem 0 0; padding-left: 1.1rem; display: grid; gap: 0.2rem; }
 .issue-list code { color: var(--fgColor-accent); font-size: 0.75rem; }
 .layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr); gap: 1rem; align-items: start; }
+/* Files panel: the third column exists only while the panel is open. Closed, the
+   bar spans the whole row, so the two original columns keep their exact ratio. */
+.layout > .tree-column { grid-column: 1 / -1; }
+.layout:has(.tree-panel:not([hidden])) { grid-template-columns: minmax(190px, 0.55fr) minmax(0, 1.35fr) minmax(320px, 1fr); }
+.layout:has(.tree-panel:not([hidden])) > .tree-column { grid-column: auto; }
+.tree-column { display: flex; flex-direction: column; gap: 0.5rem; position: sticky; top: 1rem; }
+.tree-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; }
+.tree-title { margin: 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fgColor-muted); }
+.tree-toggle { margin-left: auto; padding: 0.3rem 0.65rem; font-size: 0.78rem; }
+.tree-panel {
+  display: flex; flex-direction: column; min-height: 0;
+  max-height: calc(100dvh - 6rem);
+  background: var(--bgColor-muted); border: 1px solid var(--borderColor-default); border-radius: 12px;
+  /* The component answers to its own width, which the grid track decides. */
+  container-type: inline-size; container-name: tree;
+}
+.tree-head { display: flex; align-items: center; gap: 0.4rem; padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--borderColor-default); }
+.tree-up { padding: 0.05rem 0.4rem; line-height: 1.3; }
+.tree-path { margin: 0; font-size: 0.75rem; color: var(--fgColor-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tree-scroll { flex: 1; overflow: auto; padding: 0.4rem; min-height: 0; }
+.tree-list, .tree-children { list-style: none; margin: 0; padding: 0; }
+.tree-children { padding-inline-start: 0.85rem; }
+.tree-row { display: flex; align-items: center; gap: 0.1rem; min-height: 1.8rem; border-radius: 6px; }
+/* GitHub highlights the whole row on hover, not just the label. */
+.tree-row:hover { background: var(--bgColor-neutral-muted); }
+.tree-chevron {
+  flex: none; width: 1.45rem; height: 1.45rem; padding: 0; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--fgColor-muted); font-size: 0.9rem; line-height: 1;
+}
+.tree-chevron:hover { background: var(--bgColor-neutral-muted); color: var(--fgColor-default); }
+.tree-chevron[aria-expanded="true"] { transform: rotate(90deg); }
+.tree-name {
+  flex: 1; min-width: 0; text-align: left; border: 1px solid transparent; border-radius: 6px;
+  padding: 0.15rem 0.4rem; background: transparent; font-size: 0.875rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tree-name:hover { background: var(--bgColor-neutral-muted); }
+/* Dot-directories stay listed but de-emphasised, as the server flags them. */
+.tree-name.dot { color: var(--fgColor-muted); }
+.tree-name[aria-current="true"] { color: var(--fgColor-accent); font-weight: 600; background: var(--bgColor-accent-muted); }
+.tree-note { margin: 0; padding: 0.15rem 0.4rem; font-size: 0.75rem; color: var(--fgColor-muted); }
+.tree-note.error { color: var(--fgColor-danger); }
+#tree-note { border-top: 1px solid var(--borderColor-default); }
+/* Narrow panel: tighten the indentation instead of wrapping names. */
+@container tree (max-width: 210px) {
+  .tree-children { padding-inline-start: 0.5rem; }
+  .tree-name { font-size: 0.78rem; padding-inline: 0.25rem; }
+}
 .panel { background: var(--bgColor-muted); border: 1px solid var(--borderColor-default); border-radius: 12px; padding: 1rem; }
 .toolbar input[type="search"] { width: 100%; }
 .filters { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.6rem; }
@@ -127,6 +175,9 @@ button.ghost:hover { background: var(--bgColor-muted); color: var(--fgColor-defa
 @media (max-width: 900px) {
   body { padding: 1rem; }
   .layout { grid-template-columns: 1fr; }
+  .layout:has(.tree-panel:not([hidden])) { grid-template-columns: 1fr; }
+  .tree-column { position: static; }
+  .tree-panel { max-height: none; }
   .detail-panel { position: static; max-height: none; }
   input[type="text"] { min-width: 0; width: 100%; }
   .cwd-form { width: 100%; }

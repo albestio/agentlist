@@ -223,6 +223,15 @@ async function loadDetail() {
 }
 
 async function loadReport() {
+  // One request at a time: the files panel may ask for the same report the tab
+  // is already loading, and the resolved cwd is what it needs.
+  reportLoad ??= loadReportNow().finally(() => { reportLoad = null; });
+  return reportLoad;
+}
+
+let reportLoad = null;
+
+async function loadReportNow() {
   try {
     state.report = await getJson("/api/agents");
     sourcesBox.replaceChildren(node("span", "sources-title", "Loading…"));
@@ -276,6 +285,7 @@ el("cwd-form").addEventListener("submit", (event) => {
   syncUrl();
   loadReport();
   if (state.tab === "docs") loadDocs();
+  if (!treePanel.hidden) refreshTree();
 });
 window.addEventListener("popstate", () => {
   const next = new URLSearchParams(location.search);
@@ -299,11 +309,13 @@ window.addEventListener("popstate", () => {
   el("ecosystem").value = state.ecosystem;
   renderList();
   loadDetail();
+  if (!treePanel.hidden) refreshTree();
 });
 
 el("cwd").value = state.cwd;
 el("ecosystem").value = state.ecosystem;
 el("doc-search").value = state.q;
+
 
 const docListBox = el("doc-list");
 const docCountBox = el("doc-count");
@@ -469,3 +481,237 @@ drawerActions.addEventListener("click", (event) => {
   const button = event.target.closest("button.read-full");
   if (button) readCompleteDoc(button.dataset.path, button);
 });
+
+// --- Files panel ---------------------------------------------------------
+// Directories only, one level per request (S5). The panel starts closed and
+// remembers its state, so a first visit never pays for a listing nobody sees.
+const TREE_STORAGE_KEY = "agentList.tree";
+
+const treeToggle = el("tree-toggle");
+const treePanel = el("tree-panel");
+const treeUp = el("tree-up");
+const treePath = el("tree-path");
+const treeBody = el("tree-body");
+const treeNote = el("tree-note");
+
+const tree = {
+  cwd: "", // the loaded project, absolute, as the server resolved it
+  root: null, // { dir, parent, entries, truncated }
+  open: new Set(),
+  cache: new Map(),
+};
+
+/** Only an explicit "open" reopens the panel; anything unreadable means closed. */
+function readTreeOpen(storage) {
+  try {
+    return storage?.getItem(TREE_STORAGE_KEY) === "open";
+  } catch {
+    return false;
+  }
+}
+
+function storeTreeOpen(storage, open) {
+  if (typeof storage?.setItem !== "function") return false;
+  try {
+    storage.setItem(TREE_STORAGE_KEY, open ? "open" : "closed");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setTreeOpen(open, { persist = true } = {}) {
+  treePanel.hidden = !open;
+  // The toggle is an icon button: its state lives in aria-expanded, never in
+  // textContent, which would wipe the glyph.
+  treeToggle.setAttribute("aria-expanded", String(open));
+  if (persist) storeTreeOpen(globalThis.localStorage, open);
+  if (open) refreshTree();
+}
+
+function showTreeNote(text, variant = "") {
+  treeNote.textContent = text;
+  treeNote.className = "tree-note" + (variant ? " " + variant : "");
+  treeNote.hidden = !text;
+}
+
+/** The parent of a path, without adding a path library to the page. */
+function parentOf(path) {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (cut < 0) return "";
+  return cut === 0 ? trimmed.slice(0, 1) : trimmed.slice(0, cut);
+}
+
+async function getTree(dir) {
+  // No cwd and no ecosystem: `dir` is the whole input of this endpoint.
+  const response = await fetch("/api/tree?dir=" + encodeURIComponent(dir));
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Request failed (" + response.status + ")");
+  return data;
+}
+
+/**
+ * The panel browses the folders *around* the loaded project, so its root is the
+ * project's parent: rooting at the project itself could never switch projects.
+ */
+async function refreshTree() {
+  if (treePanel.hidden) return;
+  if (!state.report) await loadReport();
+  tree.cwd = state.report?.cwd || state.cwd;
+  const root = tree.cwd ? parentOf(tree.cwd) : "";
+  if (!root) {
+    tree.root = null;
+    treePath.textContent = "";
+    treeUp.disabled = true;
+    treeBody.replaceChildren();
+    showTreeNote("Load a project folder to browse the folders around it.");
+    return;
+  }
+  if (tree.root && tree.root.dir === root) {
+    // Same neighbours: only the current-project marker can have moved.
+    renderTree();
+    return;
+  }
+  await openRoot(root);
+}
+
+async function openRoot(dir) {
+  treeBody.replaceChildren(node("p", "tree-note", "Loading…"));
+  showTreeNote("");
+  try {
+    tree.root = await getTree(dir);
+    tree.open.clear();
+    tree.cache.clear();
+    renderTree();
+  } catch (error) {
+    tree.root = null;
+    treePath.textContent = dir;
+    treePath.title = dir;
+    treeUp.disabled = true;
+    treeBody.replaceChildren();
+    showTreeNote(error.message, "error");
+  }
+}
+
+function renderTree() {
+  treeBody.replaceChildren();
+  const root = tree.root;
+  if (!root) return;
+  treePath.textContent = root.dir;
+  treePath.title = root.dir;
+  // dirname("/") is "/": the root of the filesystem has nowhere left to go.
+  treeUp.disabled = root.dir === root.parent;
+  const list = node("ul", "tree-list");
+  for (const entry of root.entries) list.append(treeItem(entry));
+  if (!root.entries.length) list.append(node("li", "tree-note", "No folders here."));
+  treeBody.append(list);
+  if (root.truncated) showTreeNote("Showing the first " + root.entries.length + " folders, sorted by name.");
+}
+
+function treeItem(entry) {
+  const item = node("li", "tree-item");
+  const row = node("div", "tree-row");
+  // Two affordances per row: the chevron expands, the name loads the project.
+  const chevron = node("button", "tree-chevron");
+  chevron.type = "button";
+  chevron.textContent = "›";
+  chevron.setAttribute("aria-label", "Expand " + entry.name);
+  chevron.setAttribute("aria-expanded", "false");
+  const name = node("button", "tree-name" + (entry.hidden ? " dot" : ""));
+  name.type = "button";
+  name.textContent = entry.name;
+  name.title = entry.path;
+  if (tree.cwd && entry.path === tree.cwd) name.setAttribute("aria-current", "true");
+  const children = node("ul", "tree-children");
+  children.hidden = true;
+  if (tree.open.has(entry.path)) {
+    chevron.setAttribute("aria-expanded", "true");
+    chevron.setAttribute("aria-label", "Collapse " + entry.name);
+    children.hidden = false;
+    fillChildren(children, entry.path);
+  }
+  chevron.addEventListener("click", () => toggleBranch(entry, chevron, children));
+  name.addEventListener("click", () => loadProject(entry.path));
+  row.append(chevron, name);
+  item.append(row, children);
+  return item;
+}
+
+async function toggleBranch(entry, chevron, children) {
+  if (tree.open.has(entry.path)) {
+    tree.open.delete(entry.path);
+    chevron.setAttribute("aria-expanded", "false");
+    chevron.setAttribute("aria-label", "Expand " + entry.name);
+    children.hidden = true;
+    children.replaceChildren();
+    return;
+  }
+  tree.open.add(entry.path);
+  chevron.setAttribute("aria-expanded", "true");
+  chevron.setAttribute("aria-label", "Collapse " + entry.name);
+  children.hidden = false;
+  const cached = tree.cache.get(entry.path);
+  if (cached && !cached.error) {
+    fillChildren(children, entry.path);
+    return;
+  }
+  children.replaceChildren(node("li", "tree-note", "Loading…"));
+  try {
+    const data = await getTree(entry.path);
+    tree.cache.set(entry.path, { entries: data.entries, truncated: data.truncated });
+  } catch {
+    // Inline and local: an unreadable folder never breaks the panel or the page.
+    tree.cache.set(entry.path, { error: true });
+  }
+  // The folder may have been collapsed while the request was in flight.
+  if (tree.open.has(entry.path)) fillChildren(children, entry.path);
+}
+
+function fillChildren(container, path) {
+  const cached = tree.cache.get(path);
+  container.replaceChildren();
+  if (!cached) return;
+  if (cached.error) {
+    container.append(node("li", "tree-note error", "not readable"));
+    return;
+  }
+  for (const entry of cached.entries) container.append(treeItem(entry));
+  if (!cached.entries.length) container.append(node("li", "tree-note", "No folders"));
+  else if (cached.truncated) container.append(node("li", "tree-note", "First " + cached.entries.length + " folders only"));
+}
+
+/** The folder-name button: load that folder as the project, as the form does. */
+function loadProject(path) {
+  if (!path || path === tree.cwd) return;
+  state.cwd = path;
+  state.agent = "";
+  state.detail = null;
+  el("cwd").value = path;
+  syncUrl(true);
+  loadReport();
+  renderDetail();
+  if (state.tab === "docs") loadDocs();
+  refreshTree();
+}
+
+treeToggle.addEventListener("click", () => setTreeOpen(treePanel.hidden));
+
+treeUp.addEventListener("click", async () => {
+  const root = tree.root;
+  if (!root || root.dir === root.parent) return;
+  try {
+    const data = await getTree(root.parent);
+    // Keep the folder we came from open, so going up never loses the context.
+    tree.cache.set(root.dir, { entries: root.entries, truncated: root.truncated });
+    tree.open.add(root.dir);
+    tree.root = data;
+    renderTree();
+  } catch (error) {
+    showTreeNote(error.message, "error");
+  }
+});
+
+// A first visit is closed; only a stored "open" reopens it, and it is not
+// rewritten here, so a read-only or failing storage stays untouched.
+setTreeOpen(readTreeOpen(globalThis.localStorage), { persist: false });
