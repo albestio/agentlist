@@ -376,6 +376,13 @@ function showTab(tab, { push = false } = {}) {
   syncUrl(push);
 }
 
+// The ecosystem selector changes a value both tabs depend on, so it reloads
+// whichever view is in front instead of guessing.
+function reloadActiveView() {
+  if (state.tab === "docs") loadDocs();
+  else loadReport();
+}
+
 for (const key of TAB_ORDER) {
   tabButtons[key].addEventListener("click", () => showTab(key, { push: true }));
   tabPanels[key].addEventListener("beforematch", () => {
