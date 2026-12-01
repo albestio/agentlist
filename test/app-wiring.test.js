@@ -14,6 +14,12 @@ const app = await readFile(new URL("../public/app.js", import.meta.url), "utf8")
 // Anything called by bare name must be declared at the top level, imported, or
 // be a platform global named here. A new helper needs no maintenance; a typo or
 // a deleted function fails without anyone updating a list.
+//
+// Scope: direct calls only. A helper passed by reference, as in
+// window.addEventListener("ping", ghostHelper), or handed to a callback and
+// looked up later, is invisible to this check; so is a helper invoked through
+// an object it was stored on. Renaming those stays a job for the editor and for
+// a human reading the handler, not for this test.
 const PLATFORM = new Set([
   "Error",
   "Map",
@@ -22,6 +28,39 @@ const PLATFORM = new Set([
   "URLSearchParams",
   "encodeURIComponent",
   "fetch",
+]);
+
+// `name (` now counts as a call, so the words that introduce a parenthesised
+// expression have to be taken back out: without this, `if (` declares a helper
+// called `if`. These are the keywords app.js can put before a `(`.
+const KEYWORDS = new Set([
+  "if",
+  "for",
+  "while",
+  "switch",
+  "catch",
+  "function",
+  "return",
+  "typeof",
+  "new",
+  "void",
+  "delete",
+  "do",
+  "else",
+  "in",
+  "of",
+  "instanceof",
+  "await",
+  "async",
+  "yield",
+  "throw",
+  "case",
+  "try",
+  "finally",
+  "class",
+  "super",
+  "import",
+  "export",
 ]);
 
 // A definition must reach module scope. A nested `function` is not a helper the
@@ -49,54 +88,88 @@ function imported(source) {
 // before looking for calls, so a comment that says "failed (" is not read as a
 // call to a function named failed. Positions are preserved, which keeps the
 // regex above able to anchor on column 0.
+//
+// Literals nest: a template literal can hold `${...}` code, and that code can
+// hold comments, strings and another template. A stack of frames keeps track of
+// where we are instead of guessing, so the backtick that closes a template
+// after an interpolation is read as a closer and not as the opener of a new
+// string that would swallow the rest of the file. Every character stays in
+// place: comments and literal text become spaces, newlines survive, and the
+// bodies of `${...}` are scanned as the code they are.
 function stripCommentsAndLiterals(source) {
-  const out = [...source];
-  const blank = (from, to) => {
-    for (let i = from; i < to && i < out.length; i += 1) if (out[i] !== "\n") out[i] = " ";
+  const out = source.split("");
+  const blank = (i) => {
+    if (i < out.length && out[i] !== "\n") out[i] = " ";
   };
-  const templateDepths = [];
+  // The bottom frame is module-level code, where braces are ordinary syntax.
+  // An interpolation pushes a non-root code frame that counts its own braces so
+  // a `}` only ends the interpolation when it closes the one that opened it.
+  const stack = [{ type: "code", depth: 0, root: true }];
   let lastSignificant = "";
   for (let i = 0; i < source.length; i += 1) {
+    const frame = stack[stack.length - 1];
     const char = source[i];
     const next = source[i + 1];
+
+    if (frame.type === "line") {
+      if (char === "\n") stack.pop();
+      else blank(i);
+      continue;
+    }
+    if (frame.type === "block") {
+      if (char === "*" && next === "/") {
+        blank(i);
+        blank(i + 1);
+        stack.pop();
+        i += 1;
+        continue;
+      }
+      blank(i);
+      continue;
+    }
+    if (frame.type === "string" || frame.type === "template") {
+      if (char === "\\") {
+        blank(i);
+        blank(i + 1);
+        i += 1;
+        continue;
+      }
+      if (frame.type === "template" && char === "$" && next === "{") {
+        // The interpolation is code again, not literal text.
+        blank(i);
+        blank(i + 1);
+        stack.push({ type: "code", depth: 0, root: false });
+        i += 1;
+        continue;
+      }
+      blank(i);
+      if (char === frame.quote) stack.pop();
+      lastSignificant = char;
+      continue;
+    }
+
     if (char === "/" && next === "/") {
-      const end = source.indexOf("\n", i);
-      blank(i, end === -1 ? source.length : end);
-      i = end === -1 ? source.length : end - 1;
+      blank(i);
+      blank(i + 1);
+      stack.push({ type: "line" });
+      i += 1;
       continue;
     }
     if (char === "/" && next === "*") {
-      const end = source.indexOf("*/", i + 2);
-      blank(i, end === -1 ? source.length : end + 2);
-      i = end === -1 ? source.length : end + 1;
+      blank(i);
+      blank(i + 1);
+      stack.push({ type: "block" });
+      i += 1;
       continue;
     }
-    if (char === '"' || char === "'" || char === "`") {
-      let j = i + 1;
-      while (j < source.length) {
-        if (source[j] === "\\") {
-          j += 2;
-          continue;
-        }
-        if (char === "`" && source[j] === "$" && source[j + 1] === "{") {
-          // Keep the interpolation: it is code, and it may call a helper.
-          templateDepths.push(1);
-          break;
-        }
-        if (source[j] === char) break;
-        j += 1;
-      }
-      blank(i, Math.min(j + 1, source.length));
-      if (char === "`") {
-        // Resume inside the interpolation, if the literal opened one.
-        const open = source.indexOf("${", i);
-        if (open !== -1 && open < j) {
-          i = open + 1;
-          continue;
-        }
-      }
-      i = j;
-      lastSignificant = char;
+    if (char === '"' || char === "'") {
+      blank(i);
+      stack.push({ type: "string", quote: char });
+      continue;
+    }
+    if (char === "`") {
+      blank(i);
+      stack.push({ type: "template", quote: "`" });
       continue;
     }
     if (char === "/" && /[=(,:!&|?{};\[]/.test(lastSignificant)) {
@@ -113,30 +186,42 @@ function stripCommentsAndLiterals(source) {
         else if (source[j] === "/" && !inClass) break;
         j += 1;
       }
-      blank(i, Math.min(j + 1, source.length));
+      for (let k = i; k <= j; k += 1) blank(k);
       i = j;
       lastSignificant = "/";
       continue;
     }
-    if (char === "}" && templateDepths.length > 0) {
-      templateDepths.pop();
+    if (!frame.root) {
+      if (char === "{") {
+        frame.depth += 1;
+      } else if (char === "}") {
+        if (frame.depth === 0) {
+          // This `}` closes the interpolation: back to the template literal.
+          blank(i);
+          stack.pop();
+          continue;
+        }
+        frame.depth -= 1;
+      }
     }
     if (!/\s/.test(char)) lastSignificant = char;
   }
   return out.join("");
 }
 
-// `name(` with no space, so `async () => {}` and `if (` are not calls.
+// `name(`, `name (` and `name?.(` are the same call: a space before the
+// parentheses and optional chaining are both ways to write it, and a missed
+// call is a helper nobody checks.
 function bareCalls(source) {
   const code = stripCommentsAndLiterals(source);
   const names = new Set();
-  for (const [, name] of code.matchAll(/(?:^|[^.\w$])([A-Za-z_$][\w$]*)\(/g)) names.add(name);
+  for (const [, name] of code.matchAll(/(?:^|[^.\w$])([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(/g)) names.add(name);
   return names;
 }
 
 function unresolved(source) {
   const known = new Set([...defined(source), ...imported(source), ...PLATFORM]);
-  return [...bareCalls(source)].filter((name) => !known.has(name)).sort();
+  return [...bareCalls(source)].filter((name) => !known.has(name) && !KEYWORDS.has(name)).sort();
 }
 
 test("every helper app.js calls by name exists at module scope or is imported", () => {
@@ -162,6 +247,36 @@ test("a definition nested inside another function does not count as a helper", (
 test("comments and literals are not read as calls", () => {
   const prose = '// call failure(\nconst s = "Request failed (";\ntouch(1);\nfunction touch() {}\n';
   assert.deepEqual(unresolved(prose), []);
+});
+
+test("a template literal with an interpolation does not blind the rest of the file", () => {
+  // The interpolation is code and its call has to be seen; the call after the
+  // closing backtick has to be seen too, instead of being swallowed as if the
+  // closing backtick opened a new string.
+  const source = "const label = `rows ${ghostInside()} of ${total}`;\nghostHelper();\n";
+  assert.deepEqual(unresolved(source), ["ghostHelper", "ghostInside"]);
+});
+
+test("a space before the parentheses, and optional chaining, are still calls", () => {
+  const source = "ghostHelper ();\nrefreshTree?.();\n";
+  assert.deepEqual(unresolved(source), ["ghostHelper", "refreshTree"]);
+});
+
+test("keywords in front of a parenthesis are not read as names", () => {
+  const source = [
+    "function guard(n) {",
+    "  if (n) return (n);",
+    "  for (let i = 0; i < n; i += 1) {}",
+    "  switch (n) {}",
+    "}",
+    "",
+  ].join("\n");
+  assert.deepEqual(unresolved(source), []);
+});
+
+test("the wider call pattern invents no name in the real file", () => {
+  // A wider pattern can only be trusted if the file it runs on stays clean.
+  assert.deepEqual(unresolved(app), [], "the real file reports no name the check cannot resolve");
 });
 
 test("the ecosystem selector reloads the active view instead of only updating state", () => {
