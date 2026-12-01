@@ -87,6 +87,7 @@ Report a vulnerability through the [security advisory form](https://github.com/a
 ## Interface
 
 - **Agents** lists every discovered definition with its scope, ecosystem, model and tools. Click a row to read its source path, frontmatter, tool list and instructions.
+- **Theme** is dark by default and switches to light from the icon button in the header corner; the choice is remembered in `localStorage`. Without a stored choice, dark wins over the operating system setting.
 - **Files** opens a panel with the folders next to the loaded project: it starts at the parent folder, marks the current one, and loads a project with a click on its name. The chevron expands one level at a time. The panel is closed on a first visit and remembers its state in `localStorage`; it belongs to the Agents tab.
 - **Docs** lists skills (`*/SKILL.md` and flat `.md`) and instruction files. Preview opens a side panel that locks the page behind it, so only the panel scrolls; **Read complete doc** fetches the whole file on demand.
 - Search covers name, description, model and tools on the Agents tab, and name, description and path on the Docs tab. The query is shared between tabs.

@@ -7,6 +7,7 @@
   <meta name="text-scale" content="scale">
   <title>agentList · Pi agents</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -31,6 +32,10 @@
           <button type="submit">Load</button>
         </div>
       </form>
+      <button type="button" id="theme-toggle" class="theme-toggle" aria-pressed="true" aria-label="Dark theme">
+        <svg class="theme-icon theme-icon-dark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6.6 1a6.8 6.8 0 1 0 8.4 8.4A7.2 7.2 0 0 1 6.6 1Z"/></svg>
+        <svg class="theme-icon theme-icon-light" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="2.9"/><path d="M8 1.2v1.4M8 13.4v1.4M1.2 8h1.4M13.4 8h1.4M3.2 3.2l1 1M11.8 11.8l1 1M12.8 3.2l-1 1M4.2 11.8l-1 1"/></svg>
+      </button>
     </div>
   </header>
 

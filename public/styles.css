@@ -33,6 +33,26 @@
   --shadowColor-drawer: light-dark(rgb(31 35 40 / 0.18), rgb(1 4 9 / 0.65));
 }
 
+/* A stored choice overrides the system preference. The tokens above are pairs,
+   so pinning color-scheme here picks one side of every light-dark(). Dark is the
+   default the inline head script writes when nothing is stored. */
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+/* Secondary control: relegated by position and contrast, never by unreadability.
+   One icon shows the current theme, the label states it for assistive tech. */
+.icon-button {
+  display: grid; place-items: center;
+  width: 2rem; height: 2rem; padding: 0;
+  background: transparent; border: 1px solid transparent; border-radius: 999px;
+  color: var(--fgColor-muted);
+}
+.icon-button:hover { background: var(--bgColor-neutral-muted); color: var(--fgColor-default); }
+.theme-toggle { margin-left: auto; align-self: center; }
+.tree-toggle { margin-left: auto; }
+.theme-toggle .theme-icon { display: block; }
+:root[data-theme="dark"] .theme-icon-light { display: none; }
+:root[data-theme="light"] .theme-icon-dark { display: none; }
+
 * { box-sizing: border-box; }
 /* Class rules such as .layout set a display, which would otherwise defeat the
    hidden attribute. hidden="until-found" must keep its content findable. */

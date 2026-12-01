@@ -316,6 +316,25 @@ el("cwd").value = state.cwd;
 el("ecosystem").value = state.ecosystem;
 el("doc-search").value = state.q;
 
+// The theme is applied by /theme.js before first paint; the button only flips
+// and remembers an explicit choice on top of that.
+const themeToggle = el("theme-toggle");
+function currentTheme() {
+  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  themeToggle.setAttribute("aria-pressed", String(theme === "dark"));
+  try {
+    globalThis.localStorage.setItem("agentList.theme", theme);
+  } catch {
+    // A storage failure only costs the preference, not the switch.
+  }
+}
+themeToggle.setAttribute("aria-pressed", String(currentTheme() === "dark"));
+themeToggle.addEventListener("click", () => {
+  applyTheme(currentTheme() === "dark" ? "light" : "dark");
+});
 
 const docListBox = el("doc-list");
 const docCountBox = el("doc-count");
