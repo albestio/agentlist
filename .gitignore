@@ -10,6 +10,9 @@ coverage/
 .codegraph/
 odd/
 
+# torcha team state: tab ids and session ids of this machine, never published
+.torcha/
+
 # logs and local environment
 *.log
 npm-debug.log*
